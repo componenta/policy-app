@@ -16,28 +16,20 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        php: ['8.4', '8.5']
+        php: ['8.4', '8.5.13']
+        policy: [3, 4]
+        dependencies: [lowest, highest]
+        exclude:
+          - php: '8.4'
+            policy: 4
     steps:
       - uses: actions/checkout@v7
-      - name: Checkout policy v3 source
-        uses: actions/checkout@v7
-        with:
-          repository: componenta/policy
-          ref: main
-          path: .ci/policy
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           coverage: none
           tools: composer:v2
-      - name: Configure Composer authentication
-        run: composer config --global github-oauth.github.com "${{ github.token }}"
       - run: composer validate --strict
-      - name: Use current policy v3 source
-        shell: bash
-        run: >-
-          composer config --json repositories.componenta-policy
-          '{"type":"path","url":".ci/policy","options":{"versions":{"componenta/policy":"3.0.0"}}}'
       - name: Resolve Composer cache directory
         id: composer-cache
         shell: bash
@@ -52,10 +44,16 @@ jobs:
         shell: bash
         env:
           COMPOSER_MAX_PARALLEL_HTTP: 2
+          POLICY_MAJOR: ${{ matrix.policy }}
+          DEPENDENCY_RANGE: ${{ matrix.dependencies }}
         run: |
           set -euo pipefail
+          constraints=(--with "componenta/policy:^${POLICY_MAJOR}.0" --with "componenta/config:^${POLICY_MAJOR}.0")
+          if [[ "$DEPENDENCY_RANGE" == lowest ]]; then
+            constraints+=(--prefer-lowest --prefer-stable)
+          fi
           for attempt in 1 2 3; do
-            if composer install --no-interaction --prefer-dist --no-progress; then
+            if composer update --no-interaction --prefer-dist --no-progress "${constraints[@]}"; then
               exit 0
             fi
 
@@ -65,6 +63,8 @@ jobs:
 
             sleep $((attempt * 20))
           done
+      - run: composer audit --locked
+      - run: composer check-platform-reqs
       - run: composer test
 
   publish:
@@ -88,8 +88,30 @@ jobs:
             echo "Invalid release tag: $tag" >&2
             exit 1
           fi
+
+          tag_ref="refs/tags/$tag"
+          remote_tag_target() {
+            local refs
+            refs=$(git ls-remote --tags origin "$tag_ref" "$tag_ref^{}") || return "$?"
+            awk -v ref="$tag_ref" '
+              $2 == ref { direct = $1 }
+              $2 == ref "^{}" { peeled = $1 }
+              END { print (peeled != "" ? peeled : direct) }
+            ' <<< "$refs"
+          }
+
+          target=$(remote_tag_target)
+          if [[ -z "$target" ]]; then
+            git push origin "$GITHUB_SHA:$tag_ref"
+            target=$(remote_tag_target)
+          fi
+          if [[ "$target" != "$GITHUB_SHA" ]]; then
+            printf 'Tag %s resolves to %s. Expected %s.\n' "$tag" "${target:-no matching ref}" "$GITHUB_SHA" >&2
+            exit 1
+          fi
+
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists."
             exit 0
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes
+          gh release create "$tag" --verify-tag --title "$tag" --generate-notes

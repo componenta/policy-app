@@ -13,3 +13,8 @@ old artifacts are unused. No policy builder is registered by `app:build`.
 
 The empty legacy `Componenta\Policy\App\ConfigProvider` remains available so an
 existing generated provider list can be regenerated during migration.
+
+The supported combinations are Config 3 with Policy 3 and Config 4 with Policy 4.
+Policy 4 requires PHP 8.5.13 or later and uses the configured enforcer to handle
+missing policies. Applications that depend on Policy 3 behavior can declare
+`componenta/policy:^3.0` directly.
