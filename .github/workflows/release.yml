@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - release/stable-interceptor-stack-2026-12-08
   pull_request:
 
 permissions:
